@@ -66,9 +66,9 @@ serial and checksum handling required for restoration to another card.
 The storage layer supports FAT12, FAT16, FAT32, and exFAT through libdvm.
 FAT32 remains the most broadly compatible option for homebrew use.
 
-GCMM-EX selects storage from **Settings & Info → Storage devices**. After changing a
-device, return to that screen to detect and mount it again. Avoid connecting
-more than one USB storage device in Wii mode.
+GCMM-EX selects storage from **Device & storage details → Change storage
+device**. After changing a device, return to that screen to detect and mount it
+again. Avoid connecting more than one USB storage device in Wii mode.
 
 ## Installation
 
@@ -93,15 +93,16 @@ Run `releases/gcmm_ex_GC.dol` from a compatible loader, such as Swiss or SDLoad.
 | Save actions | `X` | `+` / Classic `X` |
 | Mark saves | `Y` | `-` / Classic `Y` |
 | Previous or next storage device | `L` / `R` | `1` / `2` |
-| Help | `Start` | `HOME` / Classic `+` |
 
-The home screen provides **Manage saves**, **Backup saves (GCI)**,
-**Restore from backup**, **Backup full card (RAW)**, **Restore full card
-(RAW)**, **Format memory card**, **Device & storage details**, **Settings &
-Info**, and **Exit**. Complete-card backup, restoration, and formatting are
-first-class home actions rather than a hidden submenu, and **Device & storage
-details** shows the memory-card, storage, and workflow status. **Settings &
-Info** covers storage selection, controls, and About.
+The home screen groups its actions into save files, memory card, and app
+tasks, providing **Manage saves**, **Backup all saves (GCI)**, **Restore from
+backup (GCI)**, **Backup entire card (RAW)**, **Restore entire card (RAW)**,
+**Format memory card**, **Device & storage details**, **About**, and **Exit**.
+Complete-card backup, restoration, and formatting are first-class home actions
+rather than a hidden submenu, and **Device & storage details** groups the
+memory-card, storage, and workflow status with a **Change storage device**
+selector. **About** covers transfer safety, supported formats, hardware,
+storage, and project credits.
 
 ## Save-data safety
 

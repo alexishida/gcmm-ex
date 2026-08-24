@@ -43,7 +43,6 @@
 FT_Library ftlibrary;
 FT_Face face;
 FT_GlyphSlot slot;
-FT_UInt glyph_index;
 static u8 font_y, font_cb, font_cr;
 
 /*** From video subsystem ***/
@@ -329,52 +328,6 @@ void ShowAction (char *msg)
 	ShowScreen ();
 }
 
-void WaitRelease()
-{
-	//Wait for user to release the button
-	while (PAD_ButtonsHeld (0)
-#ifdef HW_RVL
-	        | WPAD_ButtonsHeld(0)
-#endif
-	      )
-		VIDEO_WaitVSync ();
-}
-
-/**
- * Wait for user to press A
- */
-void WaitButtonA ()
-{
-#ifdef HW_DOL
-	while (PAD_ButtonsDown (0) & PAD_BUTTON_A );
-	while (!(PAD_ButtonsDown (0) & PAD_BUTTON_A));
-#else
-	while (1)
-	{
-		if (PAD_ButtonsDown (0) & PAD_BUTTON_A )
-			break;
-		if (WPAD_ButtonsDown (0) & WPAD_BUTTON_A )
-			break;
-		if (power)
-		{
-			PowerOff();
-		}
-	}
-	while (1)
-	{
-		if (!(PAD_ButtonsDown (0) & PAD_BUTTON_A))
-			break;
-		if (!(WPAD_ButtonsDown (0) & WPAD_BUTTON_A))
-			break;
-		if (power)
-		{
-			PowerOff();
-		}
-	}
-#endif
-	WaitRelease();
-}
-
 void writeStatusBar( char *line1, char *line2)
 {
 	DrawBoxFilled(0, 404, vmode->fbWidth-1, vmode->xfbHeight-1, COL_BG2);
@@ -421,34 +374,4 @@ void DrawBoxFilled (int x1, int y1, int x2, int y2, int color)
 	int h;
 	for (h = y1; h <= y2; h++)
 		DrawHLine (x1, x2, h, color);
-}
-
-void DrawBoxFilledGradient (int x1, int y1, int x2, int y2, u32 color1, u32 color2, float location)
-{
-	int r1 = (color1&0x0000FF) >> 0;	int g1 = (color1&0x00FF00) >> 8;	int b1 = (color1&0xFF0000) >> 16;
-	int r2 = (color2&0x0000FF) >> 0;	int g2 = (color2&0x00FF00) >> 8;	int b2 = (color2&0xFF0000) >> 16;
-
-	int r,g,b, midr, midg, midb;
-	midr = (r1 * 0.5) + (r2 * (1 - 0.5));
-	midg = (g1 * 0.5) + (g2 * (1 - 0.5));
-	midb = (b1 * 0.5) + (b2 * (1 - 0.5));	
-	float p;
-	int h;
-	for (h = y1; h <= y2; h++){
-		if ((y2-h) > (y2-y1)*location)
-		{	
-			p = ((float)(y2-h)-((y2-y1)*location))/((float)(y2-y1)-((y2-y1)*location));
-			r = (r1 * p) + (midr * (1 - p));
-			g = (g1 * p) + (midg * (1 - p));
-			b = (b1 * p) + (midb * (1 - p));
-		}
-		else
-		{
-			p = ((float)(y2-h))/((float)(y2-y1)*location);
-			r = (midr * p) + (r2 * (1 - p));
-			g = (midg * p) + (g2 * (1 - p));
-			b = (midb * p) + (b2 * (1 - p));		
-		}
-		DrawHLine (x1, x2, h, getcolour(r,g,b));
-	}
 }

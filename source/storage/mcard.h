@@ -23,16 +23,12 @@ void GCIMakeHeader(void);
 void ExtractGCIHeader(void);
 /** Mount a card after libogc's required device-detection delay. */
 int MountCard(int cslot);
-/** Return free 8 KiB blocks, or zero after a mount/query failure. */
-u16 FreeBlocks(s32 chn);
 /** Refresh the save directory cache and return cached entry count. */
 int CardGetDirectory(int slot);
 /** Return nonzero only when id identifies a currently cached save. */
 int MCardIsValidSaveIndex(int id);
 /** Read save count and available blocks for a card. */
 int MCardGetUsage(int slot, int *save_count, u16 *free_blocks);
-/** Print cached save names to the debug console. */
-void CardListFiles(void);
 /** Load selected save header, comments, banner, and icon data. */
 int CardReadFileHeader(int slot, int id);
 /** Copy selected metadata and a NUL-terminated 64-byte comment preview. */

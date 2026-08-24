@@ -67,10 +67,10 @@ u16 tlutbanner[256] ATTRIBUTE_ALIGN (32);
 u8 icondata[8][1024] ATTRIBUTE_ALIGN (32);
 u16 icondataRGB[8][1024] ATTRIBUTE_ALIGN (32);
 /*** This array holds the 16-bit banner data for the current save
-	 Needs decoding by bannerloadRGB function before we can show it ***/
+	 Needs decoding before it can be previewed ***/
 u16 bannerdata[CARD_BANNER_W*CARD_BANNER_H] ATTRIBUTE_ALIGN (32);
 /*** This array holds the 8-bit banner data for the current save
-	 Needs decoding by bannerloadCI function before we can show it ***/
+	 Needs decoding before it can be previewed ***/
 u8 bannerdataCI[CARD_BANNER_W*CARD_BANNER_H] ATTRIBUTE_ALIGN (32);
 int numicons;
 int frametable[2*CARD_MAXICONS - 2];
@@ -166,47 +166,6 @@ int MountCard(int cslot)
 	/*** If this point is reached, something went wrong ***/
 	CARD_Unmount(cslot);
 	return ret;
-}
-
-u16 FreeBlocks(s32 chn)
-{
-	s32 err;
-	u16 freeblocks = 0;
-	/*** Try to mount the card ***/
-	err = MountCard(chn);
-	if (err < 0)
-	{
-		//We want to allow browsing saves in sd even with no card
-		if (err == CARD_ERROR_NOCARD)
-		{
-			if(chn) ShowAction("No card inserted in slot B!");
-			else ShowAction("No card inserted in slot A!");
-			return 0;
-		}else
-		{
-			WaitCardError("CardMount", err);
-			return 0;			/*** Unable to mount the card ***/
-		}
-	}else{
-		err = CARD_GetFreeBlocks(chn, &freeblocks);
-		if (err < 0)
-		{
-			CARD_Unmount(chn);
-            //We want to allow browsing saves in sd even with no card
-            if (err == CARD_ERROR_NOCARD)
-            {
-				if(chn) ShowAction("No card inserted in slot B!");
-                else ShowAction("No card inserted in slot A!");
-                return 0;
-            }else
-            {
-				WaitCardError("FreeBlocks", err);
-				return 0;
-            }
-		}
-	}
-	CARD_Unmount(chn);
-	return freeblocks;
 }
 
 /****************************************************************************
@@ -344,28 +303,6 @@ int MCardGetUsage(int slot, int *save_count, u16 *free_blocks)
 	return err >= 0;
 }
 
-/****************************************************************************
-* CardListFiles
-****************************************************************************/
-void CardListFiles ()
-{
-	int i;
-	char company[4];
-	char gamecode[6];
-	char filename[CARD_FILENAMELEN + 1];
-
-	//add null char
-	company[2] = gamecode[4] = 0;
-
-	for (i = 0; i < cardcount; i++)
-	{
-		memcpy (company, &CardList[i].company, 2);
-		memcpy (gamecode, &CardList[i].gamecode, 4);
-		memcpy(filename, CardList[i].filename, CARD_FILENAMELEN);
-		filename[CARD_FILENAMELEN] = '\0';
-		printf ("%s %s %s\n", company, gamecode, filename);
-	}
-}
 /****************************************************************************
 * CardReadFileHeader
 *

@@ -37,8 +37,6 @@ void freecardbuf(void);
 void RawSetProgressCallback(RawProgressCallback callback, void *context);
 /** Derive the plain card serial from a loaded RAW system header. */
 void getserial(u8 *serial);
-/** Return a card serial suitable for source/destination identity checks. */
-u64 Card_SerialNo(s32 slot);
 /** Back up an entire mounted card. Returns nonzero on success. */
 s8 BackupRawImage(s32 slot, s32 *bytes_written);
 /** Restore a validated RAW image. Returns nonzero on success. */

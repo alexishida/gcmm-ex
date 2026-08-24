@@ -44,8 +44,5 @@ void DrawHLine(int x1, int x2, int y, int color);
 void DrawVLine(int x, int y1, int y2, int color);
 void DrawBox(int x1, int y1, int x2, int y2, int color);
 void DrawBoxFilled(int x1, int y1, int x2, int y2, int color);
-/** Draw vertical gradient; location is transition point from 0.0 to 1.0. */
-void DrawBoxFilledGradient(int x1, int y1, int x2, int y2,
-	u32 color1, u32 color2, float location);
 
 #endif /* GCMM_FREETYPE_H */

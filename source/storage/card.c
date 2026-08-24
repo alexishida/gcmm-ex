@@ -2789,79 +2789,6 @@ s32 CARD_Create(s32 chn,const char *filename,u32 size,card_file *file)
 	return ret;
 }
 
-s32 CARD_CreateEntryAsync(s32 chn,card_dir *direntry,card_file *file,cardcallback callback)
-{
-	u32 i,len;
-	s32 ret,filenum;
-	cardcallback cb = NULL;
-	card_block *card = NULL;
-	struct card_bat *fatblock = NULL;
-	struct card_dat *dirblock = NULL;
-	struct card_direntry *entry = NULL;
-#ifdef _CARD_DEBUG
-	printf("CARD_CreateEntryAsync(%d,%p,%p,%p)\n",chn,direntry,file,callback);
-#endif
-	len = strlen(direntry->filename);
-	if(len>CARD_FILENAMELEN) return CARD_ERROR_NAMETOOLONG;
-	
-	if((ret=__card_getcntrlblock(chn,&card))<0) return ret;
-	if(direntry->filelen<=0 || direntry->filelen%card->sector_size) return CARD_ERROR_FATAL_ERROR;
-	
-	dirblock = __card_getdirblock(card);
-
-	filenum = -1;
-	entry = dirblock->entries;
-	for(i=0;i<CARD_MAXFILES;i++) {
-		if(entry[i].gamecode[0]==0xff) {
-			if(filenum==-1) filenum = i;
-		} else if(strncmp(direntry->filename,(const char*)entry[i].filename,CARD_FILENAMELEN)==0) {
-			if((entry->gamecode[0]==0xff || entry->company[0]==0xff)
-				|| ((entry->gamecode[0]!=0xff && memcmp(entry[i].gamecode,entry->gamecode,4)==0)
-				&& (entry->company[0]!=0xff && memcmp(entry[i].company,entry->company,2)==0))) {
-				__card_putcntrlblock(card,CARD_ERROR_EXIST);
-				return CARD_ERROR_EXIST;
-			}
-		}
-	}
-	if(filenum==-1) {
-		__card_putcntrlblock(card,CARD_ERROR_NOENT);
-		return CARD_ERROR_NOENT;
-	}
-
-	fatblock = __card_getbatblock(card);
-	if((fatblock->freeblocks*card->sector_size)<direntry->filelen) {
-		__card_putcntrlblock(card,CARD_ERROR_INSSPACE);
-		return CARD_ERROR_INSSPACE;
-	}
-
-	cb = callback;
-	if(!cb) cb = __card_defaultapicallback;
-	card->card_api_cb = cb;
-	
-	entry[filenum].length = direntry->filelen/card->sector_size;
-	strncpy((char*)entry[filenum].filename,direntry->filename,CARD_FILENAMELEN);
-	
-	card->curr_file = file;
-	file->chn = chn;
-	file->filenum = filenum;
-	if((ret=__card_allocblock(chn,(direntry->filelen/card->sector_size),__card_createfatcallback))<0) {
-		__card_putcntrlblock(card,ret);
-		return ret;
-	}
-	
-	return 0;
-}
-
-s32 CARD_CreateEntry(s32 chn,card_dir *direntry,card_file *file)
-{
-	s32 ret;
-
-	if((ret=CARD_CreateEntryAsync(chn,direntry,file,__card_synccallback))>=0) {
-		ret = __card_sync(chn);
-	}
-	return ret;
-}
-
 s32 CARD_Open(s32 chn,const char *filename,card_file *file)
 {
 	s32 ret,fileno;
@@ -2881,37 +2808,6 @@ s32 CARD_Open(s32 chn,const char *filename,card_file *file)
 		__card_putcntrlblock(card,CARD_ERROR_BROKEN);
 		return CARD_ERROR_BROKEN;
 	}
-	file->chn = chn;
-	file->filenum = fileno;
-	file->offset = 0;
-	file->len = dirblock->entries[fileno].length*card->sector_size;
-	file->iblock = dirblock->entries[fileno].block;	
-
-	__card_putcntrlblock(card,CARD_ERROR_READY);
-	return CARD_ERROR_READY;
-}
-
-s32 CARD_OpenEntry(s32 chn,card_dir *entry,card_file *file)
-{
-	s32 ret,fileno;
-	struct card_dat *dirblock = NULL;
-	card_block *card = NULL;
-
-	if(chn<EXI_CHANNEL_0 || chn>=EXI_CHANNEL_2) return CARD_ERROR_NOCARD;
-	
-	file->filenum = -1;
-	if((ret=__card_getcntrlblock(chn,&card))<0) return ret;
-	if((ret=__card_getfilenum(card,entry->filename,(const char*)entry->gamecode,(const char*)entry->company,&fileno))<0) {
-		__card_putcntrlblock(card,ret);
-		return ret;
-	}
-
-	dirblock = __card_getdirblock(card);
-	if(dirblock->entries[fileno].block<CARD_SYSAREA || dirblock->entries[fileno].block>=card->blocks) {
-		__card_putcntrlblock(card,CARD_ERROR_BROKEN);
-		return CARD_ERROR_BROKEN;
-	}
-
 	file->chn = chn;
 	file->filenum = fileno;
 	file->offset = 0;
@@ -2978,58 +2874,6 @@ s32 CARD_Delete(s32 chn,const char *filename)
 		ret = __card_sync(chn);
 	}
 	return ret;
-}
-
-s32 CARD_DeleteEntryAsync(s32 chn,card_dir *dir_entry,cardcallback callback)
-{
-	s32 ret,fileno;
-	cardcallback cb = NULL;
-	card_block *card = NULL;
-	struct card_dat *dirblock = NULL;
-	struct card_direntry *entry = NULL;
-#ifdef _CARD_DEBUG
-	printf("CARD_DeleteEntryAsync(%d,%p,%p)\n",chn,dir_entry,callback);
-#endif
-	if((ret=__card_getcntrlblock(chn,&card))<0) return ret;
-	if((ret=__card_getfilenum(card,dir_entry->filename,(const char*)dir_entry->gamecode,(const char*)dir_entry->company,&fileno))<0) {
-		__card_putcntrlblock(card,ret);
-		return ret;
-	}
-	
-	dirblock = __card_getdirblock(card);
-	entry = &dirblock->entries[fileno];
-	
-	card->curr_fileblock = entry->block;
-	memset(entry,-1,sizeof(struct card_direntry));
-	
-	cb = callback;
-	if(!cb) cb = __card_defaultapicallback;
-	card->card_api_cb = cb;
-
-	if((ret=__card_updatedir(chn,__delete_callback))>=0) return ret;
-
-	__card_putcntrlblock(card,ret);
-	return ret;
-}
-
-s32 CARD_DeleteEntry(s32 chn,card_dir *dir_entry)
-{
-	s32 ret;
-#ifdef _CARD_DEBUG
-	printf("CARD_DeleteEntry(%d,%p)\n",chn,dir_entry);
-#endif
-	if((ret=CARD_DeleteEntryAsync(chn,dir_entry,__card_synccallback))>=0) {
-		ret = __card_sync(chn);
-	}
-	return ret;
-}
-
-s32 CARD_FormatAsync(s32 chn,cardcallback callback)
-{
-	u32 enc;
-
-	enc = SYS_GetFontEncoding();
-	return __card_formatregion(chn,enc,callback);
 }
 
 s32 CARD_Format(s32 chn)
@@ -3106,41 +2950,6 @@ s32 CARD_FindNext(card_dir *dir)
       dir->fileno++; 
 
       return __card_findnext(dir); 
-}
-
-s32 CARD_GetDirectory(s32 chn,card_dir *dir_entries,s32 *count,bool showall)
-{
-	s32 i,cnt;
-	s32 ret = CARD_ERROR_READY; 
-	struct card_dat *dirblock = NULL; 
-	struct card_direntry *entries = NULL; 
-	card_block *card = NULL; 
-
-	if(chn<EXI_CHANNEL_0 || chn>=EXI_CHANNEL_2) return CARD_ERROR_NOCARD; 
-	if((ret=__card_getcntrlblock(chn,&card))<0) return ret; 
-
-	if(!card->attached) return CARD_ERROR_NOCARD; 
-	dirblock = __card_getdirblock(card); 
-
-	entries = dirblock->entries; 
-	for(i=0,cnt=0;i<CARD_MAXFILES;i++) {
-		if(entries[i].gamecode[0]!=0xff) {
-			if(showall || ((card_gamecode[0]!=0xff && memcmp(entries[i].gamecode,card_gamecode,4)==0)
-				&& (card_company[0]!=0xff && memcmp(entries[i].company,card_company,2)==0))) {
-				dir_entries[cnt].fileno = i;
-				dir_entries[cnt].permissions = entries[i].permission;
-				dir_entries[cnt].filelen = entries[i].length*card->sector_size;
-				memcpy(dir_entries[cnt].gamecode,entries[i].gamecode,4);
-				memcpy(dir_entries[cnt].company,entries[i].company,2);
-				memcpy(dir_entries[cnt].filename,entries[i].filename,CARD_FILENAMELEN);
-				cnt++;
-			}
-		}
-	}
-	if(count) *count = cnt;
-	if(cnt==0) ret = CARD_ERROR_NOFILE;
-	__card_putcntrlblock(card,ret); 
-	return ret;
 }
 
 s32 CARD_GetSectorSize(s32 chn,u32 *sector_size)

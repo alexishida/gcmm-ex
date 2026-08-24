@@ -23,16 +23,9 @@
 #include <string.h>
 #include "bitmap.h"
 #include "freetype.h"
-#include "gci.h"
-#include "sdsupp.h"
 
 #include "ui_bg_bmp.h"
 extern u8 selector_flag;
-
-extern card_direntry gci;
-//*extern GXRModeObj *vmode; /*** Graphics Mode Object ***/
-//extern u32 *xfb[2] = { NULL, NULL }; /*** Framebuffers ***/
-//extern int whichfb = 0; /*** Frame buffer toggle ***/
 
 /****************************************************************************
  * Supporting Functions
@@ -243,52 +236,6 @@ u32 DrawBMPAt(u8 *bmpfile, int x, int y)
 	return 1;
 }
 
-/***
-	ShowBanner is ShowBMP but modified to be simpler. We don't need to
-	check for a header since we generated the bmp BGR values directly for each save game.
-***/
-void ShowBanner(u8 *banner) {
-    u32 fbwidth, width, height;
-    u8 *bgr;
-    u32 fboffset;
-    u32 rows, cols;
-
-    width = CARD_BANNER_W;
-    height = CARD_BANNER_H;
-
-    bgr = banner;
-
-    fbwidth = width;
-    if (fbwidth & 1)
-        fbwidth++;
-
-    /*** Position banner on screen ***/
-    fboffset = ((640 - fbwidth) >> 1) >> 1;
-    fboffset += (((vmode->xfbHeight - height) >> 1) * 320);
-	fboffset -= (height * 320 * 2);
-	fboffset += (height * 10);
-	fboffset += width/2+3; //at this point the banner is perfectly aligned with right window
-	fboffset += ((height *320)>>1)+3;
-
-	//fboffset += 24; //force banner to display to the right of icon
-	fboffset += 43; //force banner to display to the right of icon
-
-    for (rows = 0; rows < height; rows++) {
-        for (cols = 0; cols < (fbwidth >> 1); cols++) {
-            xfb[whichfb][fboffset + cols] =CvtRGB (bgr[2], bgr[1], bgr[0],
-                    bgr[5], bgr[4], bgr[3]);
-            bgr += 6;
-        }
-		/*
-			Go down a row here, unlike what was used in ShowBMP.
-			bannerload actually stores the image normally instead of
-			adhering to bottom-to-top format.
-		*/
-        fboffset += 320;
-
-    }
-}
-
 void DrawBannerAt(const u8 *banner, int x, int y, int scale)
 {
 	int row;
@@ -315,50 +262,6 @@ void DrawBannerAt(const u8 *banner, int x, int y, int scale)
 				second[2], second[1], second[0]);
 		}
 	}
-}
-
-void ShowIcon(u8 *icon) {
-    u32 fbwidth, width, height;
-    u8 *bgr;
-    u32 fboffset;
-    u32 rows, cols;
-
-    width = CARD_BANNER_W;
-    height = CARD_ICON_H;
-
-    bgr = icon;
-
-    fbwidth = width;
-    if (fbwidth & 1)
-        fbwidth++;
-
-    /*** Position icon on screen ***/
-    fboffset = ((640 - fbwidth) >> 1) >> 1;
-	fbwidth = CARD_ICON_W;
-    fboffset += (((vmode->xfbHeight - height) >> 1) * 320);
-	fboffset -= (height * 320 * 2);
-	fboffset += (height * 10);
-	fboffset += width/2+3;
-	fboffset += ((height *320)>>1)+3;
-
-	if (SDCARD_GetBannerFmt(gci.banner_fmt) == 1 || SDCARD_GetBannerFmt(gci.banner_fmt) == 2 )
-	{
-		fboffset += 20;
-	}else
-	{
-		fboffset += 47; //center icon
-	}
-
-
-    for (rows = 0; rows < height; rows++) {
-        for (cols = 0; cols < (fbwidth >> 1); cols++) {
-            xfb[whichfb][fboffset + cols] =CvtRGB (bgr[2], bgr[1], bgr[0],
-                    bgr[5], bgr[4], bgr[3]);
-            bgr += 6;
-        }
-        fboffset += 320;
-
-    }
 }
 
 void ClearScreen() {
