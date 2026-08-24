@@ -96,9 +96,48 @@ static int storage_entry_name_is_safe(const char *name)
 		strchr(name, '/') == NULL && strchr(name, '\\') == NULL;
 }
 
-static int storage_folder_is_safe(void)
+bool storage_folder_is_safe(void)
 {
-	return storage_entry_name_is_safe((const char *)currFolder);
+	const char *folder = (const char *)currFolder;
+	const char *component;
+	const char *separator;
+	size_t length;
+	size_t root_length = strlen(MCSAVES);
+
+	length = strnlen(folder, sizeof(currFolder));
+	if (length >= sizeof(currFolder) || length < root_length ||
+		memcmp(folder, MCSAVES, root_length) != 0 ||
+		(folder[root_length] != '\0' && folder[root_length] != '/'))
+		return false;
+	component = folder + root_length;
+	while (*component) {
+		size_t component_length;
+
+		component++;
+		if (!*component)
+			return false;
+		separator = strchr(component, '/');
+		component_length = separator ? (size_t)(separator - component) :
+			strlen(component);
+		if (!component_length ||
+			(component_length == 1 && component[0] == '.') ||
+			(component_length == 2 && component[0] == '.' && component[1] == '.') ||
+			memchr(component, '\\', component_length))
+			return false;
+		component += component_length;
+	}
+	return true;
+}
+
+static void sanitize_backup_name(char *text)
+{
+	unsigned char *cursor = (unsigned char *)text;
+
+	while (*cursor) {
+		if (*cursor < 0x20 || strchr("/\\:*?\"<>|", *cursor))
+			*cursor = '_';
+		cursor++;
+	}
 }
 
 bool file_exists(const char * filename)
@@ -137,6 +176,9 @@ int SDSaveMCImage ()
 	memcpy (company, &thisgci.company, 2);
 	memcpy (gamecode, &thisgci.gamecode, 4);
 	memcpy (tfile, &thisgci.filename, CARD_FILENAMELEN);
+	sanitize_backup_name(company);
+	sanitize_backup_name(gamecode);
+	sanitize_backup_name(tfile);
 
 	filename_length = snprintf(filename, sizeof(filename), "%s:/%s", fatpath,
 		MCSAVES);
@@ -352,6 +394,21 @@ int SDLoadMCImage(char *sdfilename)
 		}
 	}
 	normalized_size = bytesToRead - OFFSET;
+	/* GCS stores an unreliable block count. Normalize it from the complete
+	 * payload just as the preview loader does. */
+	if (OFFSET == 0x110) {
+		long payload_size = normalized_size - MCDATAOFFSET;
+
+		if (payload_size <= 0 || payload_size % 8192 != 0 ||
+			payload_size / 8192 > 0xffff) {
+			fclose(handle);
+			WaitPrompt("GCS payload has an invalid size.");
+			return 0;
+		}
+		block_count = (u16)(payload_size / 8192);
+		FileBuffer[0x38] = (u8)(block_count >> 8);
+		FileBuffer[0x39] = (u8)block_count;
+	}
 	block_count = (u16)(FileBuffer[0x38] << 8) | FileBuffer[0x39];
 	if (block_count == 0 ||
 		block_count > (MAXFILEBUFFER - MCDATAOFFSET) / 8192 ||
@@ -713,12 +770,52 @@ int SDLoadCardImageHeader(char *sdfilename)
 		//MCI files have a 64 byte header
 		header_offset = 64;
 	}
+	else if (strcasecmp(fileType, "raw") && strcasecmp(fileType, "gcp"))
+	{
+		fclose(handle);
+		return 0;
+	}
+	if (bytesToRead - header_offset < (long)sizeof(cardheader)) {
+		fclose(handle);
+		return 0;
+	}
 	memset(&cardheader, 0, sizeof(cardheader));
 	/*** Read the file header ***/
 	if (!read_file_range(handle, bytesToRead, header_offset, &cardheader,
 		sizeof(cardheader))) {
 		fclose(handle);
 		return 0;
+	}
+	{
+		const u8 *header = (const u8 *)&cardheader;
+		u16 checksum = 0;
+		u16 checksum_inverse = 0;
+		u16 stored_checksum;
+		u16 stored_inverse;
+		u16 size_megabits;
+		size_t i;
+
+		for (i = 0; i < 508; i += 2) {
+			u16 value = (u16)((header[i] << 8) | header[i + 1]);
+
+			checksum += value;
+			checksum_inverse += value ^ 0xffff;
+		}
+		if (checksum == 0xffff)
+			checksum = 0;
+		if (checksum_inverse == 0xffff)
+			checksum_inverse = 0;
+		stored_checksum = (u16)((header[508] << 8) | header[509]);
+		stored_inverse = (u16)((header[510] << 8) | header[511]);
+		size_megabits = (u16)((cardheader.SizeMb[0] << 8) |
+			cardheader.SizeMb[1]);
+		if (checksum != stored_checksum || checksum_inverse != stored_inverse ||
+			size_megabits == 0 ||
+			bytesToRead - header_offset != (long)size_megabits * 131072) {
+			fclose(handle);
+			memset(&cardheader, 0, sizeof(cardheader));
+			return 0;
+		}
 	}
 
 	/*** Close the file ***/

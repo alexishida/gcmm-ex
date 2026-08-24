@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <unistd.h>
 #include <zlib.h>
 #include <ogc/libversion.h>
@@ -860,10 +861,21 @@ int CardWriteFile(int slot, int overwrite_allowed)
 	/*** Initialise for this company & gamecode ***/
 	CARD_SetCompany(company);
 	CARD_SetGamecode(gamecode);
+
+	/* Protected saves must be adapted before an existing destination is
+	 * deleted. A serial-read failure therefore leaves the old save intact. */
+	err = FZEROGX_MakeSaveGameValid(slot);
+	if (err >= 0)
+		err = PSO_MakeSaveGameValid(slot);
+	if (err < 0) {
+		CARD_Unmount(slot);
+		WaitCardError("ProtectedSave", err);
+		return MCARD_WRITE_FAILED;
+	}
 	
 	/*** If this file exists, abort ***/
 	err = CARD_FindFirst (slot, &CardDir, false);
-	while (err != CARD_ERROR_NOFILE)
+	while (err >= 0)
 	{
 		if (memcmp(CardDir.gamecode, gamecode, 4) == 0 &&
 			memcmp(CardDir.company, company, 2) == 0 &&
@@ -884,6 +896,11 @@ int CardWriteFile(int slot, int overwrite_allowed)
 		}
 
 		err = CARD_FindNext (&CardDir);
+	}
+	if (err != CARD_ERROR_NOFILE) {
+		CARD_Unmount(slot);
+		WaitCardError("CardDirectory", err);
+		return MCARD_WRITE_FAILED;
 	}
 
 tryagain:
@@ -910,10 +927,6 @@ tryagain:
 		WaitCardError("CardCreate", err);
 		return 0;
 	}
-
-//Thanks to Ralf, validate F-zero and PSO savegames
-	FZEROGX_MakeSaveGameValid(slot);
-	PSO_MakeSaveGameValid(slot);
 
 	/*** Now write the file data, in sector sized chunks ***/
 	offset = 0;
@@ -1190,6 +1203,20 @@ int MCardFormat(int slot)
 // u8 FileBuffer[MAXFILEBUFFER]: .gci file buffer
 // MCDATAOFFSET: .gci header size (0x40 bytes)
 
+static int gci_filename_equals(const char *name)
+{
+	size_t i;
+	size_t length = strlen(name);
+
+	if (length > sizeof(gci.filename))
+		return 0;
+	for (i = 0; i < length; i++)
+		if (tolower((unsigned char)gci.filename[i]) !=
+			tolower((unsigned char)name[i]))
+			return 0;
+	return length == sizeof(gci.filename) || gci.filename[length] == '\0';
+}
+
 /*************************************************************/
 /* FZEROGX_MakeSaveGameValid                                 */
 /* (use just before writing a F-Zero GX system .gci file)    */
@@ -1205,7 +1232,10 @@ s32 FZEROGX_MakeSaveGameValid(s32 chn)
 	u32 serial1,serial2;
 	u16 chksum = 0xFFFF;
 
-	if(strcasecmp((const char *)&FileBuffer[0x08],"f_zero.dat")!=0) return CARD_ERROR_READY;		// check for F-Zero GX system file
+	if (!gci_filename_equals("f_zero.dat"))
+		return CARD_ERROR_READY;
+	if ((u32)gci.length * 8192 < 0x8000)
+		return CARD_ERROR_BROKEN;
 	if((ret=CARD_GetSerialNo(chn,&serial1,&serial2))<0) return ret;			// get encrypted destination memory card serial numbers
 
 	*(u16*)&FileBuffer[0x2066+MCDATAOFFSET] = serial1 >> 16;			// set new serial numbers
@@ -1244,18 +1274,20 @@ s32 PSO_MakeSaveGameValid(s32 chn)
 	u32 serial1,serial2;
 	u32 pso3offset;
 
-	if(strcasecmp((const char *)&FileBuffer[0x08],"PSO_SYSTEM")==0) {				// check for PSO1&2 system file
+	if (gci_filename_equals("PSO_SYSTEM")) {
 		pso3offset = 0x00;
 		goto exit;
 	}
 
-	if(strcasecmp((const char *)&FileBuffer[0x08],"PSO3_SYSTEM")==0) {				// check for PSO3 system file
+	if (gci_filename_equals("PSO3_SYSTEM")) {
 		pso3offset = 0x10;							// PSO3 data block size adjustment
 		goto exit;
 	}
 
 	return CARD_ERROR_READY;							// nothing to do
 exit:
+	if ((u32)gci.length * 8192 < 0x2164 + pso3offset)
+		return CARD_ERROR_BROKEN;
 	if((ret=CARD_GetSerialNo(chn,&serial1,&serial2))<0) return ret;			// get encrypted destination memory card serial numbers
 
 	*(u32*)&FileBuffer[0x2158+MCDATAOFFSET] = serial1;				// set new serial numbers

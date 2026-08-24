@@ -1443,7 +1443,9 @@ static void copy_marked_saves(int source_slot, const bool *marked, int count)
 			(char *)filelist[i]);
 		UI_Progress("Copying selected saves", item, current - 1, selected_count);
 		if (!probe_memory_card(source_slot) || !CardReadFile(source_slot, i) ||
-			!probe_memory_card(destination_slot) || !write_save_file(destination_slot)) {
+			!probe_memory_card(destination_slot) || !write_save_file(destination_slot) ||
+			!probe_memory_card(destination_slot) ||
+			!MCardVerifyLastWrite(destination_slot)) {
 			failed++;
 			snprintf(error, sizeof(error), "Could not copy %.42s.", (char *)filelist[i]);
 			if (!UI_Confirm("Copy error", error, NULL, "Continue")) {
@@ -2498,7 +2500,7 @@ int main (int argc, char *argv[])
 						fclose(fp);
 						fp = NULL;
 						deinitFAT();
-						DOLtoARAM(dol, 0, NULL);
+							DOLtoARAM(dol, (size_t)size, 0, NULL);
 					}
 					free(dol);
 				}

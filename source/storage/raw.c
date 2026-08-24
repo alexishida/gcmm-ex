@@ -57,9 +57,12 @@ u8 *CardBuffer = 0;
 u8 *CheckBuffer = 0;
 u8 *EraseCheckBuffer = 0;
 #endif
-s8 read_data = 0;
-s8 write_data = 0;
-s8 erase_data = 0;
+static volatile s8 read_data;
+static volatile s8 write_data;
+static volatile s8 erase_data;
+static volatile s32 read_result;
+static volatile s32 write_result;
+static volatile s32 erase_result;
 Header cardheader;
 
 static RawProgressCallback raw_progress_callback;
@@ -99,6 +102,12 @@ static int raw_storage_entry_name_is_safe(const char *name)
 		strchr(name, '/') == NULL && strchr(name, '\\') == NULL;
 }
 
+static void raw_wait_for_completion(volatile s8 *completed)
+{
+	while (!*completed)
+		usleep(1000);
+}
+
 extern syssram* __SYS_LockSram();
 extern syssramex* __SYS_LockSramEx();
 extern u32 __SYS_UnlockSram(u32 write);
@@ -134,12 +143,14 @@ void getserial(u8 *serial)
  
 	for (i=0; i < 12; i++)
 	{
+		u8 decoded;
+
 		rand = (rand * 1103515245 + 12345) >> 16;
-		cardheader.serial[i] -= rand;
+		decoded = cardheader.serial[i] - rand;
 		rand = ((uint32_t)rand * 1103515245 + 12345) >> 16;
 		rand &= 0x7FFF;
-		
-		serial[i] = cardheader.serial[i];
+
+		serial[i] = decoded;
 	}
 
 }
@@ -147,14 +158,17 @@ void getserial(u8 *serial)
 
 void _read_callback(s32 chn,s32 result)
 {
+	read_result = result;
 	read_data =1;
 }
 void _write_callback(s32 chn,s32 result)
 {
+	write_result = result;
 	write_data =1;
 }
 void _erase_callback(s32 chn,s32 result)
 {
+	erase_result = result;
 	erase_data =1;
 }
 
@@ -254,7 +268,7 @@ s8 BackupRawImage(s32 slot, s32 *bytes_writen )
 		return -1;
 	}
 	mkdir(filename, S_IREAD | S_IWRITE);	
-	
+
 	time2name(name);
 	length = snprintf(filename, sizeof(filename), "%s:/%s/%s_%04db.raw",
 		fatpath, MCSAVES, name, BlockCount - 5);
@@ -289,16 +303,17 @@ s8 BackupRawImage(s32 slot, s32 *bytes_writen )
 	while(current_block < BlockCount)
 	{
 		read_data = 0;//Reset read_callback
+		read_result = CARD_ERROR_IOERROR;
 		card_addr = SectorSize*current_block;
 		//memset(CardBuffer, 0xFF, SectorSize);//Reset buffer. In GC memory card bytes are set to 0xFF when erasing.
 		DCInvalidateRange(CardBuffer,SectorSize);
-		if( (err != 0) || current_block >= BlockCount)
-			break;
 		err = ogc_card_read(slot,card_addr,SectorSize,CardBuffer,_read_callback);//Read 1 block
-		if(err == 0)//Correct read
+		if (err >= 0) {
+			raw_wait_for_completion(&read_data);
+			err = read_result;
+		}
+		if(err >= 0)//Correct read
 		{
-			while(read_data == 0)
-				usleep(1*1000); //sleep untill the read is done
 			current_block++;
 		}
 		else //card_read failed
@@ -352,8 +367,7 @@ int ValidateRawImage(s32 slot, const char *sdfilename, u32 *image_size)
 	int err;
 	int valid;
 
-	if (!raw_storage_entry_name_is_safe(sdfilename) ||
-		strnlen((char *)currFolder, sizeof(currFolder)) >= sizeof(currFolder))
+	if (!raw_storage_entry_name_is_safe(sdfilename) || !storage_folder_is_safe())
 		return 0;
 	err = snprintf(filename, sizeof(filename), "%s:/%s/%s", fatpath,
 		currFolder, sdfilename);
@@ -399,8 +413,7 @@ s8 RestoreRawImage( s32 slot, char *sdfilename, s32 *bytes_writen )
 	s32 writen = 0;
 	s32 write_addr = 0;
 	long lSize;
-	if (!raw_storage_entry_name_is_safe(sdfilename) ||
-		strnlen((char *)currFolder, sizeof(currFolder)) >= sizeof(currFolder))
+	if (!raw_storage_entry_name_is_safe(sdfilename) || !storage_folder_is_safe())
 		return -1;
 	
 	err = MountCard(slot);
@@ -581,6 +594,8 @@ s8 RestoreRawImage( s32 slot, char *sdfilename, s32 *bytes_writen )
 				
 				write_data = 0;//Write callback
 				erase_data = 0;//Erase callback
+				write_result = CARD_ERROR_IOERROR;
+				erase_result = CARD_ERROR_IOERROR;
 
 				//DCStoreRange is called in card.c before actual writing to the card, let's copy it
 				DCStoreRange(CardBuffer,write_len);
@@ -591,11 +606,24 @@ s8 RestoreRawImage( s32 slot, char *sdfilename, s32 *bytes_writen )
 					
 					//s32 ogc_card_sectorerase(s32 chn,u32 sector,cardcallback callback);
 					err = ogc_card_sectorerase(slot,write_addr, _erase_callback);
-					if(err == 0)
+					if (err >= 0) {
+						raw_wait_for_completion(&erase_data);
+						err = erase_result;
+					}
+					if (err >= 0)
 					{
-						while(erase_data == 0)
-							usleep(1*1000); //sleep until the erase is done which sadly takes alot longer then read
-						ogc_card_sync(slot);
+						err = ogc_card_sync(slot);
+						if (err < 0) {
+							fclose(dumpFd);
+							mem_free(CardBuffer);
+	#ifdef DEBUGRAW
+							mem_free(CheckBuffer);
+							mem_free(EraseCheckBuffer);
+	#endif
+							WaitCardError("RestRaw erase sync", err);
+							CARD_Unmount(slot);
+							return -1;
+						}
 	#ifdef DEBUGRAW //This code section is broken right now
 	
 						//At this point the sector (block) should be erased
@@ -670,24 +698,41 @@ s8 RestoreRawImage( s32 slot, char *sdfilename, s32 *bytes_writen )
 				
 				//s32 ogc_card_write(s32 chn,u32 address,u32 block_len,void *buffer,cardcallback callback)
 				err = ogc_card_write(slot,write_addr,write_len,CardBuffer,_write_callback);
-				if(err == 0)
+				if (err >= 0) {
+					raw_wait_for_completion(&write_data);
+					err = write_result;
+				}
+				if(err >= 0)
 				{
-					while(write_data == 0)
-						usleep(1*1000); //sleep untill the write is done which sadly takes alot longer then read
-					ogc_card_sync(slot);
+					err = ogc_card_sync(slot);
+					if (err < 0) {
+						fclose(dumpFd);
+						mem_free(CardBuffer);
+	#ifdef DEBUGRAW
+						mem_free(CheckBuffer);
+						mem_free(EraseCheckBuffer);
+	#endif
+						WaitCardError("RestRaw write sync", err);
+						CARD_Unmount(slot);
+						return -1;
+					}
 
 	#ifdef DEBUGRAW
 					//Check the written data against the buffer
 					memset(CheckBuffer,0,write_len);
 					DCInvalidateRange(CheckBuffer,write_len);
 					read_data = 0;
+					read_result = CARD_ERROR_IOERROR;
 					//err = ogc_card_read(slot,SectorSize*current_block,SectorSize,CheckBuffer,_read_callback);
 					err = ogc_card_read(slot,write_addr,write_len,CheckBuffer,_read_callback);
-					while(read_data == 0)
-						usleep(1*1000);
-					ogc_card_sync(slot);
-	
-					if(err == 0)//Read OK
+					if (err >= 0) {
+						raw_wait_for_completion(&read_data);
+						err = read_result;
+					}
+					if (err >= 0)
+						err = ogc_card_sync(slot);
+
+					if(err >= 0)//Read OK
 					{
 						if(!memcmp(CardBuffer,CheckBuffer,write_len))
 						{
@@ -743,9 +788,9 @@ s8 RestoreRawImage( s32 slot, char *sdfilename, s32 *bytes_writen )
 					*/
 					
 					writen += write_len;
-					upblock+=upblock+write_len;
+					upblock += write_len;
 					write_addr += write_len;
-					if(upblock == SectorSize) //Advance block if we are writing in sizes different than SectorSize (i.e. a page, which is 0x80)
+					if(upblock >= SectorSize) //Advance block if we are writing in sizes different than SectorSize (i.e. a page, which is 0x80)
 					{
 						current_block++;
 						upblock = 0;

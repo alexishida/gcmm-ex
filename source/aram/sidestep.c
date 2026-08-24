@@ -185,11 +185,13 @@ void ARAMRun(u32 entrypoint, u32 dst, u32 src, u32 len)
 *
 * To make life easy, just clear out the Auxilliary RAM completely.
 ****************************************************************************/
-static void ARAMClear(void)
+static int ARAMClear(void)
 {
   int i;
   unsigned char *buffer = memalign(32, 2048); /*** A little 2k buffer ***/
 
+	if (!buffer)
+		return 0;
   memset(buffer, 0, 2048);
   DCFlushRange(buffer, 2048);
 
@@ -200,6 +202,7 @@ static void ARAMClear(void)
   }
 
   free(buffer);
+	return 1;
 }
 
 /*--- DOL Decoding functions -----------------------------------------------*/
@@ -251,6 +254,45 @@ static void DOLMinMax(DOLHEADER * dol)
   maxaddress += 0x20000;
 }
 
+static int DOLSectionValid(u32 offset, u32 address, u32 length, size_t dol_size)
+{
+	if (!address || !length)
+		return 1;
+	if (offset < DOLHDRLENGTH || offset > dol_size ||
+		length > dol_size - offset || address < 0x80000000 ||
+		address > 0xffffffffU - length || address + length > 0x81800000)
+		return 0;
+	return 1;
+}
+
+static int DOLHeaderValid(DOLHEADER *dol, size_t dol_size)
+{
+	int i;
+	int entry_found = 0;
+
+	if (!dol || dol_size < sizeof(*dol) || dol->textOffset[0] != DOLHDRLENGTH)
+		return 0;
+	for (i = 0; i < MAXTEXTSECTION; i++) {
+		if (!DOLSectionValid(dol->textOffset[i], dol->textAddress[i],
+				dol->textLength[i], dol_size))
+			return 0;
+		if (dol->textAddress[i] && dol->textLength[i] &&
+			dol->entryPoint >= dol->textAddress[i] &&
+			dol->entryPoint < dol->textAddress[i] + dol->textLength[i])
+			entry_found = 1;
+	}
+	for (i = 0; i < MAXDATASECTION; i++)
+		if (!DOLSectionValid(dol->dataOffset[i], dol->dataAddress[i],
+				dol->dataLength[i], dol_size))
+			return 0;
+	if (!entry_found ||
+		(dol->bssLength && (!dol->bssAddress || dol->bssAddress < 0x80000000 ||
+			dol->bssAddress > 0xffffffffU - dol->bssLength ||
+			dol->bssAddress + dol->bssLength > 0x81800000)))
+		return 0;
+	return 1;
+}
+
 /****************************************************************************
 * DOLtoARAM
 *
@@ -258,26 +300,30 @@ static void DOLMinMax(DOLHEADER * dol)
 *
 * Pass in a memory pointer to a previously loaded DOL
 ****************************************************************************/
-int DOLtoARAM(unsigned char *dol, int argc, char *argv[])
+int DOLtoARAM(unsigned char *dol, size_t dol_size, int argc, char *argv[])
 {
   u32 sizeinbytes;
   int i;
   struct __argv dolargs;
 
-  /*** Make sure ARAM subsystem is alive! ***/
-  AR_Init(NULL, 0); /*** No stack - we need it all ***/
-  ARAMClear();
+	  /*** Get DOL header ***/
+	  dolhdr = (DOLHEADER *) dol;
 
-  /*** Get DOL header ***/
-  dolhdr = (DOLHEADER *) dol;
+	  /*** First, does this look like a DOL? ***/
+	  if (!DOLHeaderValid(dolhdr, dol_size))
+	    return 0;
 
-  /*** First, does this look like a DOL? ***/
-  if (dolhdr->textOffset[0] != DOLHDRLENGTH)
-    return 0;
+	  /*** Make sure ARAM subsystem is alive! ***/
+	  AR_Init(NULL, 0); /*** No stack - we need it all ***/
+	  if (!ARAMClear())
+	    return 0;
 
   /*** Get DOL stats ***/
-  DOLMinMax(dolhdr);
-  sizeinbytes = maxaddress - minaddress;
+	  DOLMinMax(dolhdr);
+	  if (minaddress >= maxaddress || maxaddress > 0x81800000 ||
+	      maxaddress - minaddress > 0x1000000 - ARAMSTART)
+	    return 0;
+	  sizeinbytes = maxaddress - minaddress;
 
   /*** Move all DOL sections into ARAM ***/
   /*** Move text sections ***/
@@ -313,7 +359,9 @@ int DOLtoARAM(unsigned char *dol, int argc, char *argv[])
       size_t argLength = strlen(argv[i]) + 1;
       dolargs.length += argLength;
     }
-    dolargs.commandLine = malloc(dolargs.length);
+	    dolargs.commandLine = malloc(dolargs.length);
+	    if (!dolargs.commandLine)
+	      return 0;
 
     unsigned int position = 0;
     for (i = 0; i < argc; i++)

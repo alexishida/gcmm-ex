@@ -942,6 +942,7 @@ static bool ui_confirm(const char *title, const char *message,
 	};
 	const char *items[2] = { "Cancel", confirm_label };
 	bool previous_style = ui_destructive_confirmation;
+	bool has_detail = detail && detail[0];
 	int selected = 0;
 	int i;
 	ui_key key;
@@ -950,13 +951,15 @@ static bool ui_confirm(const char *title, const char *message,
 	ui_wait_release();
 	for (;;) {
 		ui_begin(title, message);
-		DrawBoxFilled(42, 112, 595, 184, UI_PANEL_ALT);
-		setfontsize(12);
-		setfontcolour(UI_MUTED);
-		ui_draw_confirmation_detail(detail);
+		if (has_detail) {
+			DrawBoxFilled(42, 112, 595, 184, UI_PANEL_ALT);
+			setfontsize(12);
+			setfontcolour(UI_MUTED);
+			ui_draw_confirmation_detail(detail);
+		}
 		setfontsize(14);
 		for (i = 0; i < 2; i++) {
-			int y = 229 + i * 34;
+			int y = (has_detail ? 229 : 180) + i * 34;
 
 			if (i == selected) {
 				DrawBoxFilled(42, y - 20, 595, y + 7,

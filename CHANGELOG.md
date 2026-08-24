@@ -5,6 +5,36 @@ This file documents user-visible changes included in GCMM-EX DOL releases.
 GCMM-EX is a GameCube memory-card manager with complete memory-card
 management and a modern workflow for GameCube and Wii.
 
+## Unreleased
+
+### Fixed
+
+- Restore browsing can enter nested folders below `MCBACKUP` without allowing
+  path traversal.
+- GCI backup filenames replace path and FAT-reserved characters from untrusted
+  save metadata instead of interpreting them as directories.
+- Multi-block GCS restores derive the payload block count from the file size,
+  matching the existing preview validation.
+- RAW transfers now honor asynchronous read, erase, write, verification, and
+  sync failures.
+- RAW Flash ID decoding no longer mutates the loaded image header.
+- Marked card-to-card copies verify each destination payload before reporting
+  success.
+- F-Zero GX and Phantasy Star Online saves validate required payload size and
+  destination serial before an existing destination save can be deleted.
+- Save overwrite stops on memory-card directory read errors instead of looping
+  on stale directory data.
+- RAW, GCP, and MCI restore headers now require a valid checksum and capacity
+  field before destructive confirmation.
+- GameCube `autoexec.dol` handoff validates every section range, load address,
+  entry point, and ARAM span before reading or transferring the image.
+
+### Changed
+
+- Refreshed Wii-in-Dolphin documentation screenshots for the current home,
+  save-management, and RAW-progress screens.
+- Exit confirmation no longer renders an empty detail panel.
+
 ## [v1.0.1]
 
 ### Fixed

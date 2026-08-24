@@ -35,6 +35,8 @@ int SDLoadCardImageHeader(char *sdfilename);
 int isdir_sd(char *path);
 /** Return true when filename can be opened for reading. */
 bool file_exists(const char *filename);
+/** Return true when the active backup folder stays below MCBACKUP. */
+bool storage_folder_is_safe(void);
 /** Populate filelist with folders and supported files for requested mode. */
 int SDGetFileList(int mode);
 

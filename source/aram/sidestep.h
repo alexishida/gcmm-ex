@@ -14,6 +14,8 @@
 #ifndef __SIDESTEP__
 #define __SIDESTEP__
 
+#include <stddef.h>
+
 /*** A standard DOL header ***/
 #define DOLHDRLENGTH 256	/*** All DOLS must have a 256 byte header ***/
 #define MAXTEXTSECTION 7
@@ -37,8 +39,8 @@ typedef struct {
     unsigned int unused[MAXTEXTSECTION];
 } DOLHEADER;
 
-/** Transfer and execute a valid DOL image from ARAM. Returns zero on success. */
-int DOLtoARAM(unsigned char *dol, int argc, char *argv[]);
+/** Validate, transfer, and execute a complete DOL image from ARAM. */
+int DOLtoARAM(unsigned char *dol, size_t dol_size, int argc, char *argv[]);
 
 #endif
 #endif
