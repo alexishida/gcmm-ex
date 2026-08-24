@@ -23,6 +23,21 @@ management and a modern workflow for GameCube and Wii.
 Every operation preserves the compatibility requirements of real console
 hardware.
 
+## v1.0.1
+
+This release improves the backup and restore workflow while strengthening
+validation around storage paths, save overwrites, protected saves, and complete
+card-image restores. The home menu now presents save tasks, complete-card
+operations, device and storage details, and About as direct actions.
+
+- Restore individual GCI, GCS, and SAV backups or restore every backup in the
+  current folder to a selected memory card.
+- Use dedicated selected-save and marked-save action menus, with unavailable
+  actions explaining why they cannot be used.
+- Verify marked card-to-card copies and validate protected-save payloads and
+  destination serials before replacing an existing save.
+- Validate RAW, GCP, and MCI headers before confirming destructive restores.
+
 ## A new project built on proven code
 
 GCMM-EX has a completely new interface, navigation model, visual design, and
