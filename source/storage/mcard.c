@@ -628,27 +628,36 @@ int MCardGetSaveDetails(int slot, int id, card_direntry *entry, char comments[65
 }
 
 static int read_preview_range(size_t offset, void *destination, size_t length,
-	int file_size)
+	size_t sector_size, int file_size)
 {
 	size_t aligned_offset;
-	size_t aligned_end;
 	size_t read_length;
+	size_t read_offset;
 	int err;
 
 	if (!destination || !length || file_size < 0 || offset > (size_t)file_size ||
-		length > (size_t)file_size - offset)
+		length > (size_t)file_size - offset || sector_size < 512 ||
+		sector_size % 512)
 		return 0;
-	aligned_offset = offset & ~(size_t)0x1ff;
-	aligned_end = (offset + length + 0x1ff) & ~(size_t)0x1ff;
-	if (aligned_end > (size_t)file_size || aligned_end < aligned_offset)
+	/* CARD_Read completes at most one physical card sector per call. Aligning
+	 * only to 512 bytes can therefore leave the tail of a banner unchanged
+	 * when its data crosses an 8 KiB-or-larger sector boundary. */
+	aligned_offset = offset - offset % sector_size;
+	read_length = length + offset - aligned_offset;
+	if (read_length > (size_t)file_size - aligned_offset ||
+		read_length > SIZE_MAX - (sector_size - 1))
 		return 0;
-	read_length = aligned_end - aligned_offset;
+	read_length = ((read_length + sector_size - 1) / sector_size) * sector_size;
+	if (read_length > (size_t)file_size - aligned_offset)
+		return 0;
 	if (read_length > MAXFILEBUFFER - MCDATAOFFSET)
 		return 0;
-	err = CARD_Read(&CardFile, FileBuffer + MCDATAOFFSET, (u32)read_length,
-		(u32)aligned_offset);
-	if (err < 0)
-		return 0;
+	for (read_offset = 0; read_offset < read_length; read_offset += sector_size) {
+		err = CARD_Read(&CardFile, FileBuffer + MCDATAOFFSET + read_offset,
+			(u32)sector_size, (u32)(aligned_offset + read_offset));
+		if (err < 0)
+			return 0;
+	}
 	memcpy(destination, FileBuffer + MCDATAOFFSET + offset - aligned_offset, length);
 	return 1;
 }
@@ -708,18 +717,19 @@ int MCardLoadSavePreview(int slot, int id, card_direntry *entry, char comments[6
 		goto cleanup;
 	banner_format = gci.banner_fmt & CARD_BANNER_MASK;
 	if (banner_format == CARD_BANNER_RGB) {
-		if (!read_preview_range(gci.icon_addr, bannerdata, sizeof(bannerdata), file_size))
+		if (!read_preview_range(gci.icon_addr, bannerdata, sizeof(bannerdata),
+				sector_size, file_size))
 			goto cleanup;
 	} else if (banner_format == CARD_BANNER_CI) {
 		if (!read_preview_range(gci.icon_addr, bannerdataCI, sizeof(bannerdataCI),
-				file_size) ||
+				sector_size, file_size) ||
 			!read_preview_range((size_t)gci.icon_addr + sizeof(bannerdataCI),
-				tlutbanner, sizeof(tlutbanner), file_size))
+				tlutbanner, sizeof(tlutbanner), sector_size, file_size))
 			goto cleanup;
 	}
 	/* Comments are optional. A malformed comment offset must not hide a valid
 	 * banner or prevent navigation through the card directory. */
-	read_preview_range(gci.comment_addr, comments, 64, file_size);
+	read_preview_range(gci.comment_addr, comments, 64, sector_size, file_size);
 	comments[64] = '\0';
 	memcpy(entry, &gci, sizeof(*entry));
 	result = 1;

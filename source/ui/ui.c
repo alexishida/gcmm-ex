@@ -49,13 +49,11 @@
 /*
  * Footer button glyphs. Both builds name the GameCube controller, because the
  * cards being managed are GameCube cards and the footer stays identical across
- * platforms. The Wii Remote and Classic Controller remain fully supported;
- * UI_Help lists their equivalents.
+ * platforms. The Wii Remote and Classic Controller remain fully supported.
  */
 #define UI_BTN_OPTIONS "X"
 #define UI_BTN_MARK    "Y"
 #define UI_BTN_DEVICE  "L R"
-#define UI_BTN_HELP    "START"
 
 /* Footer layout. Bounds stay inside the overscan-safe area of an SD display. */
 #define UI_FOOTER_LEFT    42
@@ -92,8 +90,7 @@ typedef enum {
 	UI_KEY_CONTEXT,
 	UI_KEY_MARK,
 	UI_KEY_PREVIOUS,
-	UI_KEY_NEXT,
-	UI_KEY_HELP
+	UI_KEY_NEXT
 } ui_key;
 
 static bool ui_destructive_confirmation;
@@ -218,12 +215,6 @@ static ui_key ui_read_key(void)
 #endif
 	)
 		return UI_KEY_NEXT;
-	if ((pad | held_pad) & PAD_BUTTON_START
-#ifdef HW_RVL
-	    || (remote | held_remote) & (WPAD_BUTTON_HOME | WPAD_CLASSIC_BUTTON_PLUS)
-#endif
-	)
-		return UI_KEY_HELP;
 
 	{
 		ui_key direction = ui_direction_from_masks(pad
@@ -293,7 +284,9 @@ static void ui_begin(const char *title, const char *subtitle)
 	DrawText(42, 55, (char *)title);
 	setfontsize(12);
 	setfontcolour(UI_MUTED);
-	DrawText(42 + TextWidth((char *)title) + 12, 55, (char *)appversion);
+	/* Keep version in dedicated space before logo. It must not follow title:
+	 * title uses a larger font, so measuring it at this size can overlap text. */
+	DrawText(370, 55, (char *)appversion);
 	if (subtitle && subtitle[0]) {
 		setfontsize(12);
 		setfontcolour(UI_MUTED);
@@ -335,16 +328,15 @@ static int ui_hint_width(const ui_hint *hint)
 }
 
 /*
- * Draws the button hints left to right, an optional note after them, and the
- * persistent help control right aligned. Spacing shrinks before anything is
- * dropped, so a crowded footer stays inside the safe area instead of running
- * under the help control.
+ * Draws the button hints left to right and an optional note after them.
+ * Spacing shrinks before anything is dropped, so a crowded footer stays inside
+ * the safe area.
  */
 static void ui_footer_hints(const ui_hint *hints, int count, const char *note)
 {
 	int note_width = (note && note[0]) ? TextWidth(note) : 0;
 	int items = count + (note_width ? 1 : 0);
-	int help_x;
+	int limit = UI_FOOTER_RIGHT;
 	int content;
 	int gap;
 	int x;
@@ -360,15 +352,13 @@ static void ui_footer_hints(const ui_hint *hints, int count, const char *note)
 		return;
 	}
 
-	help_x = UI_FOOTER_RIGHT - ui_chip_width(UI_BTN_HELP) - UI_CHIP_GAP -
-		TextWidth("Help");
 	content = note_width;
 	for (i = 0; i < count; i++)
 		content += ui_hint_width(&hints[i]);
 
 	gap = UI_HINT_GAP;
 	if (items > 1) {
-		int slack = (help_x - UI_HINT_GAP - UI_FOOTER_LEFT - content) /
+		int slack = (limit - UI_HINT_GAP - UI_FOOTER_LEFT - content) /
 			(items - 1);
 
 		if (slack < gap)
@@ -377,7 +367,7 @@ static void ui_footer_hints(const ui_hint *hints, int count, const char *note)
 
 	x = UI_FOOTER_LEFT;
 	for (i = 0; i < count; i++) {
-		if (x + ui_hint_width(&hints[i]) > help_x)
+		if (x + ui_hint_width(&hints[i]) > limit)
 			break;
 		x += ui_draw_chip(x, hints[i].button);
 		if (hints[i].label && hints[i].label[0]) {
@@ -387,14 +377,11 @@ static void ui_footer_hints(const ui_hint *hints, int count, const char *note)
 		}
 		x += gap;
 	}
-	if (note_width && x + note_width <= help_x) {
+	if (note_width && x + note_width <= limit) {
 		setfontcolour(UI_MUTED);
 		DrawText(x, UI_FOOTER_BASE, (char *)note);
 	}
 
-	x = help_x + ui_draw_chip(help_x, UI_BTN_HELP);
-	setfontcolour(UI_TEXT);
-	DrawText(x + UI_CHIP_GAP, UI_FOOTER_BASE, "Help");
 	setfontsize(14);
 }
 
@@ -514,7 +501,7 @@ static int ui_marked_count(const bool *marked, int entry_count)
 	int i;
 	int count = 0;
 
-	if (!marked || entry_count < 0 || entry_count > CARD_MAXFILES)
+	if (!marked || entry_count < 0 || entry_count > 1024)
 		return 0;
 	for (i = 0; i < entry_count; i++)
 		if (marked[i])
@@ -595,8 +582,6 @@ int UI_MenuDisabled(const char *title, const char *subtitle,
 		} else if (key == UI_KEY_BACK && allow_back) {
 			ui_wait_release();
 			return -1;
-		} else if (key == UI_KEY_HELP) {
-			UI_Help();
 		}
 		VIDEO_WaitVSync();
 	}
@@ -691,8 +676,6 @@ int UI_ActionMenu(const char *title, const char *subtitle,
 		} else if (key == UI_KEY_BACK) {
 			ui_wait_release();
 			return -1;
-		} else if (key == UI_KEY_HELP) {
-			UI_Help();
 		}
 		VIDEO_WaitVSync();
 	}
@@ -714,14 +697,19 @@ int UI_HomeMenu(int initial_selection)
 	};
 	static const char *const items[] = {
 		"Manage saves",
-		"Backup saves (GCI)",
-		"Restore from backup",
-		"Backup full card (RAW)",
-		"Restore full card (RAW)",
+		"Backup all saves (GCI)",
+		"Restore from backup (GCI)",
+		"Backup entire card (RAW)",
+		"Restore entire card (RAW)",
 		"Format memory card",
 		"Device & storage details",
-		"Settings & Info",
+		"About",
 		"Exit"
+	};
+	static const char *const group_labels[] = {
+		"SAVE FILES", NULL, NULL,
+		"MEMORY CARD", NULL, NULL,
+		"APP", NULL, NULL
 	};
 	int item_count = sizeof(items) / sizeof(items[0]);
 	int selected = initial_selection;
@@ -732,32 +720,33 @@ int UI_HomeMenu(int initial_selection)
 		selected = 0;
 	ui_wait_release();
 	for (;;) {
-		ui_begin("GCMM-EX", NULL);
-		setfontsize(16);
-		setfontcolour(UI_TEXT);
-		DrawText(42, 116, "What would you like to do?");
+		int y = 120;
+
+		ui_begin("GCMM-EX", "Choose an action");
 		for (i = 0; i < item_count; i++) {
-			int y = 140 + i * 30;
+			if (group_labels[i]) {
+				setfontsize(11);
+				setfontcolour(UI_ACCENT_TEXT);
+				DrawText(58, y, (char *)group_labels[i]);
+				y += 26;
+			}
+			setfontsize(16);
 			if (i == selected) {
-				DrawBoxFilled(42, y - 22, 595, y + 8, UI_SELECTED);
-				DrawBoxFilled(42, y - 22, 47, y + 8, UI_ACCENT);
+				DrawBoxFilled(42, y - 18, 595, y + 7, UI_SELECTED);
+				DrawBoxFilled(42, y - 18, 47, y + 7, UI_ACCENT);
 				setfontcolour(UI_TEXT);
 				DrawText(60, y, ">");
 			} else {
 				setfontcolour(UI_MUTED);
 			}
 			DrawText(82, y, (char *)items[i]);
+			y += 26;
 		}
 		ui_footer_bar();
 		{
 			int x = UI_FOOTER_LEFT;
 			int gap = UI_HINT_GAP;
 			int fi;
-			/* Start (help) on the left */
-			x += ui_draw_chip(x, UI_BTN_HELP);
-			setfontcolour(UI_MUTED);
-			DrawText(x + UI_CHIP_GAP, UI_FOOTER_BASE, "Start");
-			x += UI_CHIP_GAP + TextWidth("Start") + gap;
 			/* Navigation hints */
 			for (fi = 0; fi < 2; fi++) {
 				x += ui_draw_chip(x, (char *)hints[fi].button);
@@ -784,8 +773,6 @@ int UI_HomeMenu(int initial_selection)
 		} else if (key == UI_KEY_BACK) {
 			ui_wait_release();
 			return -1;
-		} else if (key == UI_KEY_HELP) {
-			UI_Help();
 		}
 		VIDEO_WaitVSync();
 	}
@@ -793,7 +780,7 @@ int UI_HomeMenu(int initial_selection)
 
 ui_list_action UI_SaveList(const char *title, const char *subtitle,
 	u8 entries[][1024], int entry_count, int *selection, bool *marked,
-	int card_slot, bool show_preview)
+	int card_slot, bool show_preview, bool restore_mode)
 {
 	static const ui_hint browse_hints[] = {
 		{ "A", "Select" },
@@ -809,12 +796,12 @@ ui_list_action UI_SaveList(const char *title, const char *subtitle,
 	int i;
 	int marked_count;
 	char mark_label[16];
+	char batch_label[32];
 	char label[80];
 	char page[32];
 	ui_key key;
 
-	if (!selection || !entries || entry_count <= 0 || entry_count > 1024 ||
-		(marked && entry_count > CARD_MAXFILES))
+	if (!selection || !entries || entry_count <= 0 || entry_count > 1024)
 		return UI_LIST_BACK;
 	if (*selection < 0 || *selection >= entry_count)
 		*selection = 0;
@@ -857,19 +844,28 @@ ui_list_action UI_SaveList(const char *title, const char *subtitle,
 		DrawText(530, 91, page);
 		setfontsize(14);
 		if (marked) {
-			const ui_hint manage_hints[] = {
-				{ "A", "Open" },
-				{ UI_BTN_OPTIONS, "Options" },
-				{ UI_BTN_MARK, mark_label },
-				{ "B", "Back" },
-				{ UI_BTN_DEVICE, other_card }
-			};
+			ui_hint manage_hints[5];
+			int hint_count = 0;
 
-			if (marked_count > 0)
-				snprintf(mark_label, sizeof(mark_label), "Mark %d", marked_count);
-			else
-				snprintf(mark_label, sizeof(mark_label), "Mark");
-			ui_footer_hints(manage_hints, 5, NULL);
+			snprintf(mark_label, sizeof(mark_label), "Mark");
+			if (restore_mode) {
+				manage_hints[hint_count++] = (ui_hint){ "A", "Restore current" };
+				manage_hints[hint_count++] = (ui_hint){ UI_BTN_OPTIONS,
+					"Restore actions" };
+			} else {
+				if (marked_count > 0)
+					snprintf(batch_label, sizeof(batch_label), "Batch %d", marked_count);
+				else
+					snprintf(batch_label, sizeof(batch_label), "Batch");
+				manage_hints[hint_count++] = (ui_hint){ "A", "Actions" };
+				if (marked_count > 0)
+					manage_hints[hint_count++] = (ui_hint){ UI_BTN_OPTIONS, batch_label };
+			}
+			manage_hints[hint_count++] = (ui_hint){ UI_BTN_MARK, mark_label };
+			manage_hints[hint_count++] = (ui_hint){ "B", "Back" };
+			if (!restore_mode && card_slot >= CARD_SLOTA && card_slot <= CARD_SLOTB)
+				manage_hints[hint_count++] = (ui_hint){ UI_BTN_DEVICE, other_card };
+			ui_footer_hints(manage_hints, hint_count, NULL);
 		} else {
 			ui_footer_hints(browse_hints, 2, NULL);
 		}
@@ -885,7 +881,8 @@ ui_list_action UI_SaveList(const char *title, const char *subtitle,
 		} else if (key == UI_KEY_CONFIRM) {
 			ui_wait_release();
 			return UI_LIST_OPEN;
-		} else if (key == UI_KEY_CONTEXT) {
+		} else if (key == UI_KEY_CONTEXT && marked &&
+			(restore_mode || marked_count > 0)) {
 			ui_wait_release();
 			return UI_LIST_CONTEXT;
 		} else if (key == UI_KEY_MARK && marked) {
@@ -894,17 +891,17 @@ ui_list_action UI_SaveList(const char *title, const char *subtitle,
 			 * entry on every retrace of a single press. */
 			marked[*selection] = !marked[*selection];
 			ui_wait_release();
-		} else if (key == UI_KEY_PREVIOUS) {
+		} else if (key == UI_KEY_PREVIOUS &&
+			card_slot >= CARD_SLOTA && card_slot <= CARD_SLOTB) {
 			ui_wait_release();
 			return UI_LIST_PREVIOUS_DEVICE;
-		} else if (key == UI_KEY_NEXT) {
+		} else if (key == UI_KEY_NEXT &&
+			card_slot >= CARD_SLOTA && card_slot <= CARD_SLOTB) {
 			ui_wait_release();
 			return UI_LIST_NEXT_DEVICE;
 		} else if (key == UI_KEY_BACK) {
 			ui_wait_release();
 			return UI_LIST_BACK;
-		} else if (key == UI_KEY_HELP) {
-			UI_Help();
 		}
 		VIDEO_WaitVSync();
 	}
@@ -987,8 +984,6 @@ static bool ui_confirm(const char *title, const char *message,
 			selected = 0;
 			ui_wait_release();
 			break;
-		} else if (key == UI_KEY_HELP) {
-			UI_Help();
 		}
 		VIDEO_WaitVSync();
 	}
@@ -1204,57 +1199,47 @@ void UI_SaveDetails(const char *subtitle, const char *title,
 
 void UI_About(const char *author, const char *foundation)
 {
-	static const char *const ui_about_left[3] = {
-		"Backup / restore / copy / move",
-		"GCI backup, GCI GCS SAV restore",
-		"RAW, GCP and MCI card images"
-	};
-	static const char *const ui_about_right[3] = {
-		"Both memory-card slots",
-		"Banners and animated icons",
-		"SD, SD Gecko, SD2SP2, USB, GC Loader"
-	};
 	static const ui_hint hints[] = {
 		{ "B", "Back" }
 	};
 	ui_key key;
-	int i;
 
 	ui_wait_release();
 	for (;;) {
 		ui_begin("About GCMM-EX", "GameCube memory-card manager");
-		DrawBoxFilled(42, 112, 595, 350, UI_PANEL_ALT);
-		DrawBox(42, 112, 595, 350, UI_BORDER);
-		DrawBoxFilled(58, 126, 579, 176, UI_PANEL);
-		DrawBoxFilled(58, 126, 63, 176, UI_ACCENT);
-		setfontsize(18);
-		setfontcolour(UI_TEXT);
-		DrawText(78, 152, "Complete memory-card management");
-		setfontsize(12);
-		setfontcolour(UI_MUTED);
-		DrawText(78, 170, "A modern workflow for GameCube and Wii.");
+		DrawBoxFilled(42, 112, 595, 360, UI_PANEL_ALT);
+		DrawBox(42, 112, 595, 360, UI_BORDER);
 
+		setfontsize(11);
+		setfontcolour(UI_ACCENT_TEXT);
+		DrawText(58, 142, "SAVES");
+		DrawText(325, 142, "HARDWARE");
+		DrawText(58, 206, "FORMATS");
+		DrawText(325, 206, "STORAGE");
 		setfontsize(12);
 		setfontcolour(UI_MUTED);
-		for (i = 0; i < 3; i++) {
-			DrawText(58, 202 + i * 22, (char *)ui_about_left[i]);
-			DrawText(325, 202 + i * 22, (char *)ui_about_right[i]);
-		}
+		DrawText(58, 162, "Backup / restore / copy");
+		DrawText(58, 179, "Move / delete");
+		DrawText(325, 162, "Memory Card A / B");
+		DrawText(58, 226, "GCI / GCS / SAV saves");
+		DrawText(58, 243, "RAW / GCP / MCI images");
+		DrawText(325, 226, "SD, SD Gecko, SD2SP2");
+		DrawText(325, 243, "USB, GC Loader");
 		DrawHLine(58, 579, 262, UI_BORDER);
 
 		setfontsize(11);
-		setfontcolour(45, 196, 196);
-		DrawText(58, 280, "CREATED BY");
-		DrawText(325, 280, "BASED ON");
+		setfontcolour(UI_ACCENT_TEXT);
+		DrawText(58, 282, "CREATED BY");
+		DrawText(325, 282, "BASED ON");
 		setfontsize(16);
 		setfontcolour(UI_TEXT);
-		DrawText(58, 302, (char *)(author && author[0] ? author : "Unknown"));
+		DrawText(58, 304, (char *)(author && author[0] ? author : "Unknown"));
 		setfontsize(14);
-		DrawText(325, 302, (char *)(foundation && foundation[0] ? foundation : "GCMM"));
+		DrawText(325, 304, (char *)(foundation && foundation[0] ? foundation : "GCMM"));
 
 		setfontsize(11);
 		setfontcolour(UI_MUTED);
-		DrawText(58, 330, "MIT License");
+		DrawText(58, 332, "MIT License");
 		setfontsize(14);
 		ui_footer_hints(hints, 1, NULL);
 		ShowScreen();
@@ -1334,43 +1319,4 @@ bool UI_CancelRequested(void)
 		return false;
 	ui_wait_release();
 	return true;
-}
-
-void UI_Help(void)
-{
-	static const ui_hint hints[] = {
-		{ "B", "Close" }
-	};
-
-	ui_wait_release();
-	ui_begin("Controls", "Same controls throughout GCMM-EX");
-	setfontsize(14);
-	setfontcolour(UI_TEXT);
-	DrawText(58, 130, "D-pad / Analog    Navigate");
-	DrawText(58, 160, "A                 Select / confirm");
-	DrawText(58, 190, "B                 Back / cancel");
-	DrawText(58, 220, "X / Y             Options / mark");
-	DrawText(58, 250, "L / R             Previous / next device");
-	DrawText(58, 280, "START             Help");
-#ifdef HW_RVL
-	DrawHLine(58, 579, 306, UI_BORDER);
-	setfontsize(12);
-	setfontcolour(UI_ACCENT_TEXT);
-	DrawText(58, 330, "WII REMOTE AND CLASSIC CONTROLLER");
-	setfontcolour(UI_MUTED);
-	DrawText(58, 354, "+ / -             Options / mark");
-	DrawText(58, 376, "1 / 2             Previous / next device");
-	DrawText(58, 398, "HOME              Help");
-	setfontsize(14);
-#endif
-	ui_footer_hints(hints, 1, NULL);
-	ShowScreen();
-	for (;;) {
-		ui_key key = ui_read_key();
-		if (key == UI_KEY_CONFIRM || key == UI_KEY_BACK || key == UI_KEY_HELP) {
-			ui_wait_release();
-			return;
-		}
-		VIDEO_WaitVSync();
-	}
 }

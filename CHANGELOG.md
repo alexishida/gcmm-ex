@@ -5,6 +5,45 @@ This file documents user-visible changes included in GCMM-EX DOL releases.
 GCMM-EX is a GameCube memory-card manager with complete memory-card
 management and a modern workflow for GameCube and Wii.
 
+## [Unreleased]
+
+### Fixed
+
+- Home-screen footer no longer reads **Start Start**: the START button chip is
+  now followed by the **Help** label, matching the help text everywhere else.
+- Save-banner previews that cross a physical memory-card sector now read every
+  sector in range, preventing stale data from corrupting selected-save artwork.
+
+### Changed
+
+- Split save-manager actions into dedicated selected-save and marked-save
+  menus, reducing clutter and stating why unavailable actions are disabled.
+- Added marked backup selection to restore flow, with distinct actions for
+  chosen GCI, GCS, or SAV files and every backup in the folder.
+- Reorganized the About screen around transfer safety, supported formats,
+  hardware, storage, and project credits.
+- Clarified that the home-screen backup restore flow uses GCI save files.
+- Moved the software version into dedicated header space, separate from each
+  screen title.
+- Reorganized the home menu into task groups with visible separators and
+  aligned section labels, so saves, card operations, and app actions are not
+  mixed together.
+- Removed the duplicated **Mounted storage backups** source from **Manage
+  saves**: restoring a backup now lives only under **Restore from backup** at
+  the home menu.
+- Moved **Storage devices** out of **Settings & Info** into **Device &
+  storage details**, which now groups a **Storage status** readout and a
+  **Change storage device** selector under one home action.
+- Restore-from-backup now marks the **X** button as **Restore all**: pressing
+  it restores every GCI, GCS, and SAV in the current folder to one selected
+  memory card with batch progress and a per-file result count. Open remains
+  available to restore a single save.
+- Replaced the **Settings & Info** submenu with a direct **About** entry on
+  the home menu; controls and help remain available everywhere through
+  **START**.
+- Removed the **Help** screens and the persistent **START Help** footer chip
+  across the entire UI; **START** no longer opens a help screen.
+
 ## [v1.0.1]
 
 ### Fixed

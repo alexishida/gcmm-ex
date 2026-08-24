@@ -943,6 +943,114 @@ static void restore_backup_file(const char *filename)
 		"Do not remove either device until this message is shown.");
 }
 
+/* Restores marked backups or every backup in the current folder to one selected memory card.
+ * Folders are navigated, not restored, and files failing validation or
+ * writing count against the final result instead of interrupting the batch. */
+static void restore_backups(const bool *marked, int count, bool restore_all)
+{
+	int slot;
+	int total = 0;
+	int restored = 0;
+	int failed = 0;
+	int current = 0;
+	int i;
+	bool canceled = false;
+	char review[96];
+	char detail[96];
+	char result[80];
+	char item[64];
+	const char *title = restore_all ? "Restore all backups" : "Restore marked backups";
+	const char *scope = restore_all ? "backups" : "marked backups";
+
+	if ((!marked && !restore_all) || count <= 0 || count > 1024)
+		return;
+	for (i = 0; i < count; i++)
+		if ((restore_all || marked[i]) && filelist_entry_is_valid(i, count) &&
+			!storage_entry_is_folder((char *)filelist[i]))
+			total++;
+	if (!total) {
+		UI_Message(title, restore_all ? "No backup files are available." :
+			"No backup files are marked.",
+			"Folders are for navigation and cannot be restored.");
+		return;
+	}
+
+	slot = select_memory_card();
+	if (slot < 0)
+		return;
+	MEM_CARD = slot;
+	set_workflow_state(device_name(CUR_DEVICE), memory_card_name(slot));
+	if (!probe_memory_card(slot)) {
+		UI_MessageError(title,
+			"Selected memory card is not detected.",
+			"Insert card and try again.");
+		return;
+	}
+
+	snprintf(review, sizeof(review),
+		"Restore %d %s to Memory Card %c?", total, scope,
+		slot == CARD_SLOTA ? 'A' : 'B');
+	snprintf(detail, sizeof(detail),
+		"Existing matching saves will be overwritten.");
+	if (!UI_ConfirmDestructive(title, review, detail, title))
+		return;
+
+	for (i = 0; i < count; i++) {
+		if ((!restore_all && !marked[i]) || !filelist_entry_is_valid(i, count) ||
+			storage_entry_is_folder((char *)filelist[i]))
+			continue;
+		current++;
+		if (current > total)
+			break;
+		snprintf(item, sizeof(item), "Restoring %d of %d: %.24s", current,
+			total, (char *)filelist[i]);
+		UI_Progress(title, item, current - 1, total);
+		if (UI_CancelRequested() && UI_Confirm("Cancel restore",
+			"Stop after the backups already restored?", NULL, "Stop restore")) {
+			canceled = true;
+			break;
+		}
+		if (!probe_memory_card(slot)) {
+			failed += total - current + 1;
+			break;
+		}
+		if (!SDLoadMCImageHeader((char *)filelist[i]))
+			failed++;
+		else if (!SDLoadMCImage((char *)filelist[i]))
+			failed++;
+		else if (CardWriteFile(slot, 1) != MCARD_WRITE_OK)
+			failed++;
+		else
+			restored++;
+	}
+	UI_Progress(title, "Finalizing restore", total, total);
+	snprintf(result, sizeof(result), "%d restored, %d failed.", restored, failed);
+	if (canceled)
+		UI_Message("Restore stopped", "Remaining backups were skipped.", result);
+	else if (failed && restored)
+		UI_MessageError("Restore partial", "Some backups could not be restored.", result);
+	else if (failed)
+		UI_MessageError("Restore failed", "No backups were restored.", result);
+	else
+		UI_MessageSuccess("Restore complete", restore_all ?
+			"All backups restored successfully." : "All marked backups restored successfully.",
+			result);
+}
+
+static int marked_backup_count(const bool *marked, int count)
+{
+	int i;
+	int total = 0;
+
+	if (count < 0 || count > 1024)
+		return 0;
+	for (i = 0; i < count; i++)
+		if ((!marked || marked[i]) && filelist_entry_is_valid(i, count) &&
+			!storage_entry_is_folder((char *)filelist[i]))
+			total++;
+	return total;
+}
+
 static bool write_save_file(int slot)
 {
 	char message[96];
@@ -965,8 +1073,11 @@ static void run_restore_backup(void)
 {
 	int count;
 	int selected = 0;
+	bool marked[1024] = { false };
 	char subtitle[96];
 	char preview_title[65];
+	char marked_label[48];
+	char all_label[48];
 	ui_list_action action;
 
 	if (!require_storage())
@@ -987,15 +1098,36 @@ static void run_restore_backup(void)
 			(char *)currFolder);
 		update_restore_preview(selected, count, preview_title);
 		action = UI_SaveList("Restore backup", subtitle, filelist, count,
-			&selected, NULL, -1, true);
+			&selected, marked, -1, true, true);
 		if (action == UI_LIST_BACK) {
 			if (!leave_backup_folder())
 				return;
 			selected = 0;
+			memset(marked, 0, sizeof(marked));
 			continue;
 		}
 		if (action == UI_LIST_PREVIEW)
 			continue;
+		if (action == UI_LIST_CONTEXT) {
+			ui_menu_item actions[2];
+			int marked_count = marked_backup_count(marked, count);
+			int all_count = marked_backup_count(NULL, count);
+			int choice;
+
+			snprintf(marked_label, sizeof(marked_label), "Restore %d marked backups",
+				marked_count);
+			snprintf(all_label, sizeof(all_label), "Restore all %d backups", all_count);
+			actions[0] = (ui_menu_item){ marked_label, marked_count > 0, true, false };
+			actions[1] = (ui_menu_item){ all_label, all_count > 0, true, false };
+			choice = UI_ActionMenu("Restore actions", "Choose backups to restore", actions,
+				2, marked_count > 0 ? 0 : 1,
+				"Existing matching saves will be overwritten.");
+			if (choice == 0)
+				restore_backups(marked, count, false);
+			else if (choice == 1)
+				restore_backups(NULL, count, true);
+			continue;
+		}
 		if (action != UI_LIST_OPEN)
 			continue;
 		if (!filelist_entry_is_valid(selected, count))
@@ -1005,6 +1137,7 @@ static void run_restore_backup(void)
 				UI_MessageError("Restore backup", "Folder path is too long.",
 					"Choose a folder with a shorter path.");
 			selected = 0;
+			memset(marked, 0, sizeof(marked));
 			continue;
 		}
 		restore_backup_file((char *)filelist[selected]);
@@ -1517,14 +1650,13 @@ static int add_action_heading(ui_menu_item items[], int count, const char *label
 static void run_manage_saves(void)
 {
 	ui_menu_item actions[UI_ACTION_MAX_ITEMS];
-	static const char *const sources[] = {
-		"Memory card",
-		"Mounted storage backups"
-	};
 	char marked_heading[32];
-	char marked_copy[32];
-	char marked_backup[32];
+	char marked_copy[64];
+	char marked_backup[64];
 	char marked_delete[32];
+	char copy_action[64];
+	char move_action[64];
+	char backup_action[64];
 	int at_details;
 	int at_copy;
 	int at_move;
@@ -1546,24 +1678,12 @@ static void run_manage_saves(void)
 	int action;
 	int selected_count;
 	int batch_result;
+	bool batch_actions;
 	card_direntry selected_entry;
 	char delete_message[96];
 	char delete_detail[96];
 	char preview_title[65] = "";
 	ui_list_action result;
-
-	if (have_sd) {
-		int source = UI_Menu("Manage saves", "Choose a source", sources, 2, 0,
-			NULL, true);
-
-		if (source < 0)
-			return;
-		if (source == 1) {
-			set_workflow_state(device_name(CUR_DEVICE), NULL);
-			run_restore_backup();
-			return;
-		}
-	}
 
 	slot = select_memory_card();
 	if (slot < 0)
@@ -1592,7 +1712,7 @@ static void run_manage_saves(void)
 	for (;;) {
 		update_save_preview(slot, selected, preview_title);
 		result = UI_SaveList("Manage saves", subtitle, filelist, count, &selected,
-			marked, slot, true);
+			marked, slot, true, false);
 		if (result == UI_LIST_DEVICE_REMOVED) {
 			UI_MessageError("Manage saves", "Selected memory card was removed.",
 				"No save operation was started.");
@@ -1629,51 +1749,43 @@ static void run_manage_saves(void)
 					slot == CARD_SLOTA ? 'A' : 'B', count);
 			continue;
 		}
-		if (result == UI_LIST_OPEN) {
-			if (!card_save_entry_is_valid(selected) || selected >= count)
-				continue;
-			show_save_details(slot, selected);
+		selected_count = marked_save_count(marked, count);
+		batch_actions = result == UI_LIST_CONTEXT;
+		if (result != UI_LIST_OPEN && !batch_actions)
 			continue;
-		}
-		if (result != UI_LIST_CONTEXT) {
+		if (batch_actions && !selected_count)
 			continue;
-		}
-		if (!card_save_entry_is_valid(selected) || selected >= count)
+		if (!batch_actions && (!card_save_entry_is_valid(selected) || selected >= count))
 			continue;
 
-		selected_count = marked_save_count(marked, count);
 		other_card_ready = !card_slot_is_reserved(slot == CARD_SLOTA ? CARD_SLOTB : CARD_SLOTA) &&
 			probe_memory_card(slot == CARD_SLOTA ? CARD_SLOTB : CARD_SLOTA);
+		snprintf(copy_action, sizeof(copy_action), "Copy to memory card%s",
+			other_card_ready ? "" : " (Other card unavailable)");
+		snprintf(move_action, sizeof(move_action), "Move to memory card%s",
+			other_card_ready ? "" : " (Other card unavailable)");
+		snprintf(backup_action, sizeof(backup_action), "Back up to storage%s",
+			have_sd ? "" : " (Storage not mounted)");
 
-		action_count = add_action_heading(actions, 0, "THIS SAVE");
-		at_details = action_count;
-		action_count = add_action(actions, action_count, "Details", true, false);
-		at_copy = action_count;
-		action_count = add_action(actions, action_count, "Copy to memory card",
-			other_card_ready, false);
-		at_move = action_count;
-		action_count = add_action(actions, action_count, "Move to memory card",
-			other_card_ready, false);
-		at_backup = action_count;
-		action_count = add_action(actions, action_count, "Back up to storage",
-			have_sd, false);
-		at_delete = action_count;
-		action_count = add_action(actions, action_count, "Delete save", true, true);
+		at_details = -1;
+		at_copy = -1;
+		at_move = -1;
+		at_backup = -1;
+		at_delete = -1;
 		at_marked_copy = -1;
 		at_marked_backup = -1;
 		at_marked_clear = -1;
 		at_marked_delete = -1;
-		if (selected_count) {
-			/* The count belongs on screen at the moment the batch is chosen. */
+		if (batch_actions) {
 			snprintf(marked_heading, sizeof(marked_heading), "%d MARKED SAVES",
 				selected_count);
-			snprintf(marked_copy, sizeof(marked_copy), "Copy %d marked saves",
-				selected_count);
-			snprintf(marked_backup, sizeof(marked_backup), "Back up %d marked saves",
-				selected_count);
+			snprintf(marked_copy, sizeof(marked_copy), "Copy %d marked saves%s",
+				selected_count, other_card_ready ? "" : " (Other card unavailable)");
+			snprintf(marked_backup, sizeof(marked_backup), "Back up %d marked saves%s",
+				selected_count, have_sd ? "" : " (Storage not mounted)");
 			snprintf(marked_delete, sizeof(marked_delete), "Delete %d marked saves",
 				selected_count);
-			action_count = add_action_heading(actions, action_count, marked_heading);
+			action_count = add_action_heading(actions, 0, marked_heading);
 			at_marked_copy = action_count;
 			action_count = add_action(actions, action_count, marked_copy,
 				other_card_ready, false);
@@ -1685,10 +1797,28 @@ static void run_manage_saves(void)
 			/* Destructive last in its group, furthest from the benign rows. */
 			at_marked_delete = action_count;
 			action_count = add_action(actions, action_count, marked_delete, true, true);
+			action = UI_ActionMenu("Marked save actions", marked_heading, actions,
+				action_count, at_marked_copy,
+				"Actions apply to every marked save.");
+		} else {
+			action_count = add_action_heading(actions, 0, "THIS SAVE");
+			at_details = action_count;
+			action_count = add_action(actions, action_count, "Details", true, false);
+			at_copy = action_count;
+			action_count = add_action(actions, action_count, copy_action,
+				other_card_ready, false);
+			at_move = action_count;
+			action_count = add_action(actions, action_count, move_action,
+				other_card_ready, false);
+			at_backup = action_count;
+			action_count = add_action(actions, action_count, backup_action,
+				have_sd, false);
+			at_delete = action_count;
+			action_count = add_action(actions, action_count, "Delete save", true, true);
+			action = UI_ActionMenu("Save actions", preview_title[0] ? preview_title :
+				(char *)filelist[selected], actions, action_count, at_details,
+				"Unavailable actions need storage or the other card.");
 		}
-		action = UI_ActionMenu("Save actions", preview_title[0] ? preview_title :
-			(char *)filelist[selected], actions, action_count, at_details,
-			"Unavailable actions need storage or the other card.");
 		if (action < 0)
 			continue;
 		if (action == at_details) {
@@ -1856,11 +1986,61 @@ static void run_format_card(void)
 			"No further changes were made by GCMM-EX.");
 }
 
-/* Full status screen replacing the large home-screen status card. */
-static void show_device_details(const char *card_a, const char *card_b,
-	const char *storage, const char *transfer)
+/* Select and mount a different storage device, restoring the previous one if
+ * the new choice fails. */
+static void change_storage_device(void)
 {
-	UI_DeviceDetails(card_a, card_b, storage, transfer);
+	int previous_device = CUR_DEVICE;
+	bool previous_mounted = have_sd;
+	int device;
+
+	if (previous_mounted)
+		deinitFAT();
+	detect_devices();
+	device = device_select();
+	if (device) {
+		CUR_DEVICE = device;
+		have_sd = initFAT(CUR_DEVICE);
+		if (!have_sd)
+			UI_MessageError("Storage device", "Could not mount selected device.",
+				"Previous storage will be restored when available.");
+	}
+	if (!have_sd && previous_mounted && previous_device &&
+		DEVICES[previous_device] == DEV_AVAIL) {
+		CUR_DEVICE = previous_device;
+		have_sd = initFAT(CUR_DEVICE);
+	}
+}
+
+/* Status screen and storage selection grouped under one home action. */
+static void show_device_details(void)
+{
+	static const char *const items[] = {
+		"Storage status",
+		"Change storage device"
+	};
+	int choice;
+
+	for (;;) {
+		choice = UI_Menu("Device & storage details",
+			"Current status and device selection", items, 2, 0, NULL, true);
+		if (choice < 0)
+			return;
+		if (choice == 0) {
+			char card_a[64];
+			char card_b[64];
+			char storage[96];
+			char transfer[128];
+
+			card_status(card_a, sizeof(card_a), CARD_SLOTA);
+			card_status(card_b, sizeof(card_b), CARD_SLOTB);
+			storage_status(storage, sizeof(storage));
+			workflow_status(transfer, sizeof(transfer));
+			UI_DeviceDetails(card_a, card_b, storage, transfer);
+		} else {
+			change_storage_device();
+		}
+	}
 }
 
 static void show_information(void)
@@ -1868,63 +2048,12 @@ static void show_information(void)
 	UI_About("Alex Ishida", "GCMM by suloku");
 }
 
-static void run_others_menu(void)
-{
-	static const char *const items[] = {
-		"Storage devices",
-		"Controls and help",
-		"About"
-	};
-	int choice;
-	int device;
-
-	for (;;) {
-		choice = UI_Menu("Others", "Settings and information", items, 3, 0,
-			NULL, true);
-		if (choice < 0)
-			return;
-		if (choice == 0) {
-			int previous_device = CUR_DEVICE;
-			bool previous_mounted = have_sd;
-
-			if (previous_mounted)
-				deinitFAT();
-			detect_devices();
-			device = device_select();
-			if (device) {
-				CUR_DEVICE = device;
-				have_sd = initFAT(CUR_DEVICE);
-				if (!have_sd)
-					UI_MessageError("Storage device", "Could not mount selected device.",
-						"Previous storage will be restored when available.");
-			}
-			if (!have_sd && previous_mounted && previous_device &&
-				DEVICES[previous_device] == DEV_AVAIL) {
-				CUR_DEVICE = previous_device;
-				have_sd = initFAT(CUR_DEVICE);
-			}
-		} else if (choice == 1) {
-			UI_Help();
-		} else {
-			show_information();
-		}
-	}
-}
-
 static void run_home_menu(void)
 {
-	char card_a[64];
-	char card_b[64];
-	char storage[96];
-	char transfer[128];
 	int choice;
 
 	for (;;) {
 		freecardbuf();
-		card_status(card_a, sizeof(card_a), CARD_SLOTA);
-		card_status(card_b, sizeof(card_b), CARD_SLOTB);
-		storage_status(storage, sizeof(storage));
-		workflow_status(transfer, sizeof(transfer));
 		choice = UI_HomeMenu(0);
 		if (choice < 0) {
 			if (UI_Confirm("Exit GCMM-EX", "Return to loader or system menu?", NULL,
@@ -1960,10 +2089,10 @@ static void run_home_menu(void)
 			run_format_card();
 			continue;
 		case 6:
-			show_device_details(card_a, card_b, storage, transfer);
+			show_device_details();
 			continue;
 		case 7:
-			run_others_menu();
+			show_information();
 			continue;
 		default:
 			if (UI_Confirm("Exit GCMM-EX", "Return to loader or system menu?", NULL,
@@ -2153,7 +2282,7 @@ void SD_RawRestoreMode ()
 		if (files > 1024)
 			files = 1024;
 		action = UI_SaveList("Restore RAW image", (char *)currFolder, filelist,
-			files, &selected, NULL, -1, false);
+			files, &selected, NULL, -1, false, false);
 		if (action == UI_LIST_BACK) {
 			if (!leave_backup_folder())
 				return;

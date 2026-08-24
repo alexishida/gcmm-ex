@@ -60,11 +60,12 @@ int UI_HomeMenu(int initial_selection);
  *
  * marked enables the selection boxes; pass NULL for a plain list. show_preview
  * reserves the right-hand banner panel, so lists of files that carry no banner
- * pass false and use the full width for names.
+ * pass false and use the full width for names. restore_mode provides a
+ * restore-actions menu for the marked backups and every backup in the folder.
  */
 ui_list_action UI_SaveList(const char *title, const char *subtitle,
 	u8 entries[][1024], int entry_count, int *selection, bool *marked,
-	int card_slot, bool show_preview);
+	int card_slot, bool show_preview, bool restore_mode);
 /** Supply banner data for the currently selected memory-card save. */
 void UI_SetSavePreview(u16 banner_format, const u16 *rgb_banner,
 	const u8 *ci_banner, const u16 *palette, const char *title, const char *source);
@@ -111,8 +112,6 @@ void UI_SetTransferState(const char *source, const char *destination);
 void UI_Progress(const char *title, const char *item, int current, int total);
 /** Poll supported controllers for cancellation without blocking. */
 bool UI_CancelRequested(void);
-/** Show platform-specific controller help. */
-void UI_Help(void);
 /**
  * Report a storage or card failure raised deep inside a workflow and wait for
  * the user. Kept under its legacy name so storage modules call it unchanged.
